@@ -64,7 +64,7 @@ Layout views use `dbuPerMicron` in ROOM. LibMan expects `cell.layout.room` namin
 
 ## CI
 
-GitHub Actions (`.github/workflows/ci.yaml`) builds on **Rocky Linux 8** and **Ubuntu 24.04**: checks out CommonDB/Room, links `mroom`, runs `build.sh` (**Python/pya enabled** for Door macros; Ruby off), verifies `libmroom.so` and packages portable tarballs (`klayout-rocky8`, `klayout-linux-ubuntu24` artifacts) with bundled `libpython`.
+GitHub Actions (`.github/workflows/ci.yaml`) builds on **Rocky Linux 8** and **Ubuntu 24.04**: checks out CommonDB/Room, links `mroom`, runs `build.sh` (**Python/pya enabled** for Door macros; Ruby off), verifies `libmroom.so` and packages portable tarballs (`klayout-rocky8`, `klayout-linux-ubuntu24` artifacts) with bundled `libpython` **and** a matching CPython stdlib under `python/` (`KLAYOUT_PYTHONHOME` in `klayout-run.sh`) so scripts work on hosts whose system Python differs (e.g. Ubuntu 26.04).
 
 ## Upstream
 

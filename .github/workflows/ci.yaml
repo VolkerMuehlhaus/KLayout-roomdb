@@ -35,6 +35,11 @@ jobs:
           path: CommonDB
           token: ${{ secrets.GH_PAT }}
 
+      - name: Check PYTHONHOME bundle wiring (Door#9)
+        run: |
+          sed -i 's/\r$//' KLayout-roomdb/scripts/test_python_home_bundle.sh
+          bash KLayout-roomdb/scripts/test_python_home_bundle.sh
+
       - name: Install dependencies
         run: bash KLayout-roomdb/scripts/ci-rocky8-deps.sh
 
@@ -79,6 +84,16 @@ jobs:
             KLayout-roomdb/klayout-rocky8-bundle.tar.gz \
             "Rocky Linux 8"
 
+      - name: Verify bundled PYTHONHOME (Door#9)
+        run: |
+          sed -i 's/\r$//' KLayout-roomdb/scripts/verify_klayout_python_home.sh
+          rm -rf /tmp/klayout-rocky8-check
+          mkdir -p /tmp/klayout-rocky8-check
+          tar -xzf KLayout-roomdb/klayout-rocky8-bundle.tar.gz -C /tmp/klayout-rocky8-check
+          BUNDLE="$(find /tmp/klayout-rocky8-check -type f -name klayout-run.sh | head -n1 | xargs dirname)"
+          test -n "$BUNDLE"
+          bash KLayout-roomdb/scripts/verify_klayout_python_home.sh "$BUNDLE"
+
       - name: Upload Rocky 8 artifact
         uses: actions/upload-artifact@v4
         with:
@@ -104,6 +119,11 @@ jobs:
           repository: IHP-GmbH/CommonDB
           path: CommonDB
           token: ${{ secrets.GH_PAT }}
+
+      - name: Check PYTHONHOME bundle wiring (Door#9)
+        run: |
+          sed -i 's/\r$//' KLayout-roomdb/scripts/test_python_home_bundle.sh
+          bash KLayout-roomdb/scripts/test_python_home_bundle.sh
 
       - name: Install dependencies
         run: sudo bash KLayout-roomdb/scripts/ci_ubuntu24_deps.sh
@@ -145,6 +165,16 @@ jobs:
             KLayout-roomdb/klayout-src/bin-release \
             KLayout-roomdb/klayout-ubuntu24.tar.gz \
             "Ubuntu 24.04"
+
+      - name: Verify bundled PYTHONHOME (Door#9)
+        run: |
+          sed -i 's/\r$//' KLayout-roomdb/scripts/verify_klayout_python_home.sh
+          rm -rf /tmp/klayout-ubuntu24-check
+          mkdir -p /tmp/klayout-ubuntu24-check
+          tar -xzf KLayout-roomdb/klayout-ubuntu24.tar.gz -C /tmp/klayout-ubuntu24-check
+          BUNDLE="$(find /tmp/klayout-ubuntu24-check -type f -name klayout-run.sh | head -n1 | xargs dirname)"
+          test -n "$BUNDLE"
+          bash KLayout-roomdb/scripts/verify_klayout_python_home.sh "$BUNDLE"
 
       - name: Upload Ubuntu 24 artifact
         uses: actions/upload-artifact@v4

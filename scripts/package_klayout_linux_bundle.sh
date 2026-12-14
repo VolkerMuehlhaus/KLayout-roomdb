@@ -156,6 +156,47 @@ if [[ -f "$DIST/db_plugins/libmroom.so" ]]; then
     echo "OK: libmroom.so dependencies resolved in bundle"
 fi
 
+# Ship the matching CPython stdlib (Door#9). libpython alone is not enough when
+# the host has a different Python (e.g. Ubuntu 26.04 with 3.14 vs ubuntu24's 3.12).
+bundle_python_home() {
+    local libpy ver pybin stdlib dest
+    libpy="$(ldd "$DIST/klayout" 2>/dev/null | awk '/libpython/ {print $3; exit}' || true)"
+    [[ -n "$libpy" && -f "$libpy" ]] || {
+        echo "WARNING: no libpython linked — skipping PYTHONHOME bundle" >&2
+        return 0
+    }
+    ver="$(basename "$libpy" | sed -n 's/^libpython\([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')"
+    [[ -n "$ver" ]] || {
+        echo "WARNING: cannot parse Python version from $libpy" >&2
+        return 0
+    }
+    pybin="python${ver}"
+    command -v "$pybin" >/dev/null 2>&1 || pybin="python3"
+    stdlib="$("$pybin" -c 'import sysconfig; print(sysconfig.get_path("stdlib"))' 2>/dev/null || true)"
+    [[ -n "$stdlib" && -d "$stdlib" ]] || {
+        echo "ERROR: cannot locate Python ${ver} stdlib (tried $pybin)" >&2
+        return 1
+    }
+    dest="$DIST/python/lib/python${ver}"
+    mkdir -p "$dest"
+    if command -v rsync >/dev/null 2>&1; then
+        rsync -a \
+            --exclude='__pycache__' --exclude='*/__pycache__' \
+            --exclude='test' --exclude='tests' --exclude='idle_test' \
+            --exclude='config-*-tests' \
+            "$stdlib/" "$dest/"
+    else
+        cp -a "$stdlib"/. "$dest/"
+        find "$dest" -type d \( -name __pycache__ -o -name test -o -name tests -o -name idle_test \) -prune -exec rm -rf {} + 2>/dev/null || true
+    fi
+    [[ -d "$dest/encodings" ]] || {
+        echo "ERROR: bundled Python home missing encodings/ at $dest" >&2
+        return 1
+    }
+    echo "Bundled PYTHONHOME -> $DIST/python (stdlib python${ver} from $stdlib)"
+}
+bundle_python_home
+
 cat >"$DIST/klayout-run.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -170,6 +211,10 @@ DIR="$(cd -P "$(dirname "$_src")" && pwd)"
 # $DIR first: libklayout_*.so and plugins live next to the binary, not only in lib/.
 export LD_LIBRARY_PATH="$DIR:$DIR/lib:$DIR/db_plugins:$DIR/lay_plugins${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export QT_PLUGIN_PATH="$DIR/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
+# Bundled CPython stdlib (libpython alone is not enough on hosts with another Python).
+if [[ -d "$DIR/python" ]]; then
+  export KLAYOUT_PYTHONHOME="$DIR/python"
+fi
 # pymod/pya is required for `import pya` (Door -rr macros).
 if [[ -d "$DIR/pymod" ]]; then
   export PYTHONPATH="$DIR/pymod${PYTHONPATH:+:$PYTHONPATH}"
@@ -178,6 +223,9 @@ cd "$DIR"
 exec "$DIR/klayout" "$@"
 EOF
 chmod +x "$DIST/klayout-run.sh"
+
+# Door#9: require encodings/ + live `klayout -b -r` via KLAYOUT_PYTHONHOME.
+bash "$(dirname "$0")/verify_klayout_python_home.sh" "$DIST"
 
 cat >"$DIST/BUNDLE.txt" <<EOF
 KLayout + ROOM (mroom) portable bundle ($BUNDLE_LABEL)
@@ -188,6 +236,8 @@ Run: ./klayout-run.sh [file.layout.room]
 Requires: Linux x86_64 with glibc 2.28+ (RHEL 8 / Rocky Linux 8 / AlmaLinux 8).
 Includes mroom streamer for .room / *.layout.room files.
 Includes Python (pya) for Door macros (-rr); pymod/ is on PYTHONPATH.
+Includes a portable CPython stdlib under python/ (KLAYOUT_PYTHONHOME) so scripts
+work on hosts whose system Python version differs (e.g. Ubuntu 26.04).
 EOF
 
 rm -rf "$STAGE"
