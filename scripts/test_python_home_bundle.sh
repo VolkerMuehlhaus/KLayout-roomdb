@@ -85,8 +85,9 @@ if [[ -z "$enc" ]]; then
   exit 1
 fi
 if [[ -n "$script" ]]; then
-  # Prove the bundle path was selected (host python only prints the marker).
-  python3 -c "print('klayout-python-home-ok', '''$home''')"
+  # Prove the bundle path was selected (no host python3 — Rocky CI runs this
+  # before deps install, so keep the stub pure shell).
+  echo "klayout-python-home-ok $home"
 fi
 exit 0
 EOF
