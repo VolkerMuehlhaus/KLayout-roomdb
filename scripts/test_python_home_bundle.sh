@@ -17,7 +17,7 @@ grep -q 'KLAYOUT_PYTHONHOME' "$PKG" || bad "package script missing KLAYOUT_PYTHO
 grep -q 'verify_klayout_python_home' "$PKG" || bad "package script must call verify_klayout_python_home.sh"
 grep -q 'encodings' "$VERIFY" || bad "verify script should check encodings"
 
-# --- Simulate ubuntu24 stdlib layout the packager must produce ---
+# --- Simulate stdlib layout the packager must produce ---
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -28,16 +28,19 @@ printf '# fake encodings\n' >"$FAKE_STDLIB/encodings/__init__.py"
 printf 'print("codec-ok")\n' >"$FAKE_STDLIB/encodings/utf_8.py"
 
 # Same copy rules as bundle_python_home (rsync/cp + encodings required).
+# Cover both platlibdir=lib (Ubuntu) and lib64 (Rocky/RHEL).
 VER="3.12"
-DEST="$TMP/bundle/python/lib/python${VER}"
-mkdir -p "$DEST"
-if command -v rsync >/dev/null 2>&1; then
-  rsync -a --exclude='__pycache__' --exclude='test' --exclude='tests' "$FAKE_STDLIB/" "$DEST/"
-else
-  cp -a "$FAKE_STDLIB"/. "$DEST/"
-fi
-[[ -d "$DEST/encodings" ]] || bad "simulated bundle missing encodings/"
-ok "simulated PYTHONHOME layout python${VER}"
+for plat in lib lib64; do
+  DEST="$TMP/bundle/python/${plat}/python${VER}"
+  mkdir -p "$DEST"
+  if command -v rsync >/dev/null 2>&1; then
+    rsync -a --exclude='__pycache__' --exclude='test' --exclude='tests' "$FAKE_STDLIB/" "$DEST/"
+  else
+    cp -a "$FAKE_STDLIB"/. "$DEST/"
+  fi
+  [[ -d "$DEST/encodings" ]] || bad "simulated bundle missing encodings/ under ${plat}/"
+done
+ok "simulated PYTHONHOME layout lib+lib64/python${VER}"
 
 # Minimal klayout-run.sh matching the packaged launcher contract.
 cat >"$TMP/bundle/klayout-run.sh" <<'EOF'
@@ -70,7 +73,10 @@ home="${KLAYOUT_PYTHONHOME:-}"
 enc=""
 if [[ -n "$home" ]]; then
   shopt -s nullglob
-  for d in "$home"/lib/python[0-9]*.[0-9]*/encodings; do
+  for d in \
+    "$home"/lib64/python[0-9]*.[0-9]*/encodings \
+    "$home"/lib/python[0-9]*.[0-9]*/encodings
+  do
     [[ -d "$d" ]] || continue
     enc="$d"
     break

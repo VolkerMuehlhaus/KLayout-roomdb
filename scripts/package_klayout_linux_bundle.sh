@@ -159,7 +159,7 @@ fi
 # Ship the matching CPython stdlib (Door#9). libpython alone is not enough when
 # the host has a different Python (e.g. Ubuntu 26.04 with 3.14 vs ubuntu24's 3.12).
 bundle_python_home() {
-    local libpy ver pybin stdlib dest
+    local libpy ver pybin stdlib dest platlibdir
     libpy="$(ldd "$DIST/klayout" 2>/dev/null | awk '/libpython/ {print $3; exit}' || true)"
     [[ -n "$libpy" && -f "$libpy" ]] || {
         echo "WARNING: no libpython linked — skipping PYTHONHOME bundle" >&2
@@ -177,7 +177,15 @@ bundle_python_home() {
         echo "ERROR: cannot locate Python ${ver} stdlib (tried $pybin)" >&2
         return 1
     }
-    dest="$DIST/python/lib/python${ver}"
+    # RHEL/Rocky libpython is built with platlibdir=lib64. PYTHONHOME=$prefix then
+    # looks for $prefix/lib64/pythonX.Y — copying into lib/ alone yields
+    # "No module named 'encodings'" even when encodings/ exists under lib/.
+    platlibdir="$("$pybin" -c 'import sysconfig; print(sysconfig.get_config_var("platlibdir") or "lib")' 2>/dev/null || true)"
+    [[ -n "$platlibdir" ]] || platlibdir="lib"
+    if [[ "$stdlib" == */lib64/* ]]; then
+        platlibdir="lib64"
+    fi
+    dest="$DIST/python/${platlibdir}/python${ver}"
     mkdir -p "$dest"
     if command -v rsync >/dev/null 2>&1; then
         rsync -a \
@@ -193,7 +201,15 @@ bundle_python_home() {
         echo "ERROR: bundled Python home missing encodings/ at $dest" >&2
         return 1
     }
-    echo "Bundled PYTHONHOME -> $DIST/python (stdlib python${ver} from $stdlib)"
+    # Also mirror under lib/ when platlibdir is lib64 so generic layout probes still work.
+    if [[ "$platlibdir" != "lib" ]]; then
+        mkdir -p "$DIST/python/lib"
+        if [[ ! -e "$DIST/python/lib/python${ver}" ]]; then
+            ln -s "../${platlibdir}/python${ver}" "$DIST/python/lib/python${ver}" \
+              || cp -a "$dest" "$DIST/python/lib/python${ver}"
+        fi
+    fi
+    echo "Bundled PYTHONHOME -> $DIST/python (${platlibdir}/python${ver} from $stdlib)"
 }
 bundle_python_home
 

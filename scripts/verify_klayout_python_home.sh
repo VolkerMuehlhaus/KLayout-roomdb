@@ -21,14 +21,18 @@ grep -q 'KLAYOUT_PYTHONHOME' "$BUNDLE/klayout-run.sh" 2>/dev/null \
 
 enc_dir=""
 shopt -s nullglob
-for d in "$BUNDLE"/python/lib/python[0-9]*.[0-9]*/encodings; do
+# lib64 first: Rocky/RHEL libpython resolves PYTHONHOME via platlibdir=lib64.
+for d in \
+  "$BUNDLE"/python/lib64/python[0-9]*.[0-9]*/encodings \
+  "$BUNDLE"/python/lib/python[0-9]*.[0-9]*/encodings
+do
   [[ -d "$d" ]] || continue
   enc_dir="$d"
   break
 done
 shopt -u nullglob
 if [[ -z "$enc_dir" ]]; then
-  bad "bundled stdlib missing ($BUNDLE/python/lib/python*/encodings)"
+  bad "bundled stdlib missing ($BUNDLE/python/lib{,64}/python*/encodings)"
 else
   ok "stdlib encodings at $enc_dir"
 fi
