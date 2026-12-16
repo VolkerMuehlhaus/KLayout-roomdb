@@ -27,8 +27,7 @@ bash "$ROOT/scripts/setup_klayout_mroom.sh" "$KLAYOUT"
 
 (
   cd "$KLAYOUT"
-  # Door drives KLayout with Python macros (pya / -rr *.py). Keep -noruby to
-  # shrink the build, but Python bindings are required.
+  # Door needs Python (pya / -rr) and Ruby (IHP Open-PDK DRC/LVS tech/macros/*.lym).
   # Pick a python that has both the interpreter and headers (Python.h).
   # On Rocky 8, a bare `python3.12` binary may exist without -devel.
   pick_python() {
@@ -45,7 +44,14 @@ bash "$ROOT/scripts/setup_klayout_mroom.sh" "$KLAYOUT"
   }
   py="$(pick_python)"
   echo "Building KLayout with Python: $py ($("$py" -V 2>&1))"
-  bash build.sh -build build-release -bin bin-release -noruby -nolibgit2 \
+  if command -v ruby >/dev/null 2>&1; then
+    echo "Building KLayout with Ruby: $(ruby -v 2>&1)"
+    ruby_args=(-ruby ruby)
+  else
+    echo "*** WARNING: ruby not found — IHP DRC/LVS menus will not load; installing ruby-devel recommended" >&2
+    ruby_args=(-noruby)
+  fi
+  bash build.sh -build build-release -bin bin-release "${ruby_args[@]}" -nolibgit2 \
     -python "$py" -option "-j${JOBS}"
 )
 
