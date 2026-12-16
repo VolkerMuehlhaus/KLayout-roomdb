@@ -68,6 +68,12 @@ jobs:
           fi
           "$KLAYOUT" -b -r "${{ github.workspace }}/KLayout-roomdb/scripts/test_room_load.py"
 
+      - name: Smoke test Ruby Macro.run (IHP DRC/LVS)
+        env:
+          KLAYOUT: ${{ github.workspace }}/KLayout-roomdb/klayout-src/bin-release/klayout
+        run: |
+          "$KLAYOUT" -b -r "${{ github.workspace }}/KLayout-roomdb/scripts/test_ruby_macro.py"
+
       - name: Install linuxdeployqt
         run: bash KLayout-roomdb/scripts/ci_install_linuxdeployqt.sh
 
@@ -152,6 +158,12 @@ jobs:
             exit 0
           fi
           "$KLAYOUT" -b -r "${{ github.workspace }}/KLayout-roomdb/scripts/test_room_load.py"
+
+      - name: Smoke test Ruby Macro.run (IHP DRC/LVS)
+        env:
+          KLAYOUT: ${{ github.workspace }}/KLayout-roomdb/klayout-src/bin-release/klayout
+        run: |
+          "$KLAYOUT" -b -r "${{ github.workspace }}/KLayout-roomdb/scripts/test_ruby_macro.py"
 
       - name: Install linuxdeployqt
         run: bash KLayout-roomdb/scripts/ci_install_linuxdeployqt.sh
@@ -255,6 +267,8 @@ jobs:
           (cd "$KLAYOUT" && bash scripts/deploy-win-mingw.sh -ucrt -qt5)
           TARGET="$(echo "$KLAYOUT"/bin-release-win64-ucrt*)"
           test -x "$TARGET/klayout.exe"
+          # Fail the job if Ruby interpreter is missing/stub or SEGV (IHP DRC/LVS).
+          "$TARGET/klayout.exe" -b -r "$ROOT/scripts/test_ruby_macro.py"
           {
             echo "flavor=windows"
             echo "created_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
