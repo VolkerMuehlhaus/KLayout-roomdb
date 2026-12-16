@@ -66,12 +66,16 @@ jobs:
             echo "Skip smoke test: $ROOM_PATH not in CommonDB checkout"
             exit 0
           fi
+          BIN="$(dirname "$KLAYOUT")"
+          export LD_LIBRARY_PATH="$BIN:$BIN/db_plugins:$BIN/lay_plugins${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           "$KLAYOUT" -b -r "${{ github.workspace }}/KLayout-roomdb/scripts/test_room_load.py"
 
       - name: Smoke test Ruby Macro.run (IHP DRC/LVS)
         env:
           KLAYOUT: ${{ github.workspace }}/KLayout-roomdb/klayout-src/bin-release/klayout
         run: |
+          BIN="$(dirname "$KLAYOUT")"
+          export LD_LIBRARY_PATH="$BIN:$BIN/db_plugins:$BIN/lay_plugins${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           "$KLAYOUT" -b -r "${{ github.workspace }}/KLayout-roomdb/scripts/test_ruby_macro.py"
 
       - name: Install linuxdeployqt
@@ -157,12 +161,16 @@ jobs:
             echo "Skip smoke test: $ROOM_PATH not in CommonDB checkout"
             exit 0
           fi
+          BIN="$(dirname "$KLAYOUT")"
+          export LD_LIBRARY_PATH="$BIN:$BIN/db_plugins:$BIN/lay_plugins${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           "$KLAYOUT" -b -r "${{ github.workspace }}/KLayout-roomdb/scripts/test_room_load.py"
 
       - name: Smoke test Ruby Macro.run (IHP DRC/LVS)
         env:
           KLAYOUT: ${{ github.workspace }}/KLayout-roomdb/klayout-src/bin-release/klayout
         run: |
+          BIN="$(dirname "$KLAYOUT")"
+          export LD_LIBRARY_PATH="$BIN:$BIN/db_plugins:$BIN/lay_plugins${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           "$KLAYOUT" -b -r "${{ github.workspace }}/KLayout-roomdb/scripts/test_ruby_macro.py"
 
       - name: Install linuxdeployqt

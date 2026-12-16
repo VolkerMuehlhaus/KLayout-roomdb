@@ -163,7 +163,26 @@ echo "  UCRT libs  = $ucrt_vssdk"
 echo ""
 
 rm -rf $target
-./build.sh -python $python -ruby $ruby -bin $target -build $build -j2$KLAYOUT_BUILD_ARGS
+# Prefer explicit Ruby from CI (RubyInstaller 3.1). Nested `bash --login` resets
+# PATH, so `ruby` alone fails — KLAYOUT_RUBY_ARGS carries absolute -ruby/-rb*.
+if [ -n "${KLAYOUT_RUBY_ARGS:-}" ]; then
+  # shellcheck disable=SC2086
+  ./build.sh -python $python -bin $target -build $build -j2 $KLAYOUT_RUBY_ARGS $KLAYOUT_BUILD_ARGS
+  # Path collection below still needs a runnable ruby binary.
+  for tok in $KLAYOUT_RUBY_ARGS; do
+    case "$tok" in
+      -ruby) next_is_ruby=1 ;;
+      *)
+        if [ "${next_is_ruby:-0}" = "1" ]; then
+          ruby="$tok"
+          next_is_ruby=0
+        fi
+        ;;
+    esac
+  done
+else
+  ./build.sh -python $python -ruby $ruby -bin $target -build $build -j2$KLAYOUT_BUILD_ARGS
+fi
 
 if ! [ -e $target ]; then
   echo "ERROR: Target directory $target not found"
@@ -252,7 +271,7 @@ echo '' >>$target/.ruby-paths.txt
 echo ']' >>$target/.ruby-paths.txt
 
 # don't forget the gem directory (specifications and gems)
-p=$(ruby -e 'puts Gem::dir')
+p=$($ruby -e 'puts Gem::dir')
 p=$(cygpath $p)
 if [[ $p == "$mingw_inst"* ]] && [ -e "$p" ]; then
   rp=${p/"$mingw_inst/"}
