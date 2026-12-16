@@ -55,11 +55,25 @@ cd "$KLAYOUT"
 chmod +x ./build.sh ./version.sh || true
 
 # Ruby is required for native IHP Open-PDK DRC/LVS menus (tech/macros/*.lym are Ruby).
-if ! command -v ruby >/dev/null 2>&1; then
-  echo "*** ERROR: ruby not on PATH (install mingw-w64-x86_64-ruby)" >&2
+# Pin to Ruby 3.1 msvcrt (same as official KLayout Windows). MSYS2 ruby 3.4 SEGV's
+# in RubyInterpreter init with this tree.
+RUBY31_PREFIX="${RUBY31_PREFIX:-/c/Users/anton/AppData/Local/Temp/ruby31-mingw/prefix}"
+RUBY31_HDR="$RUBY31_PREFIX/include/ruby-3.1.0"
+RUBY31_ARCHHDR="$RUBY31_PREFIX/include/ruby-3.1.0/x64-mingw32"
+RUBY31_LIB="$RUBY31_PREFIX/lib/libx64-msvcrt-ruby310.dll.a"
+RUBY31_DLL="$RUBY31_PREFIX/bin/x64-msvcrt-ruby310.dll"
+if [[ ! -f "$RUBY31_HDR/ruby.h" || ! -f "$RUBY31_ARCHHDR/ruby/config.h" || ! -f "$RUBY31_LIB" || ! -f "$RUBY31_DLL" ]]; then
+  echo "*** ERROR: Ruby 3.1 msvcrt toolchain missing under $RUBY31_PREFIX" >&2
+  echo "    need ruby.h, x64-mingw32/ruby/config.h, libx64-msvcrt-ruby310.dll.a, x64-msvcrt-ruby310.dll" >&2
   exit 1
 fi
-echo "==> Ruby: $(ruby -v)"
+# build.sh still needs a runnable ruby binary for -e probes; version/headers come from -rb*.
+if ! command -v ruby >/dev/null 2>&1; then
+  echo "*** ERROR: ruby not on PATH (install mingw-w64-x86_64-ruby for build probes)" >&2
+  exit 1
+fi
+echo "==> Probe Ruby: $(ruby -v)"
+echo "==> Link Ruby 3.1 msvcrt: $RUBY31_LIB (rbvers=30103)"
 
 echo "==> Building (log: $LOG)"
 set +e
@@ -67,6 +81,10 @@ set +e
   -build build-release \
   -bin bin-release \
   -ruby ruby \
+  -rbinc "$RUBY31_HDR" \
+  -rbinc2 "$RUBY31_ARCHHDR" \
+  -rblib "$RUBY31_LIB" \
+  -rbvers 30103 \
   -nolibgit2 \
   -python python \
   -qmake "$QMAKE_BIN" \
@@ -114,42 +132,32 @@ for dll in \
   libexpat-1.dll libffi-8.dll libsqlite3-0.dll liblzma-5.dll \
   libssl-3-x64.dll libcrypto-3-x64.dll \
   libncursesw6.dll libreadline8.dll libpanelw6.dll \
-  tcl86.dll tk86.dll \
-  x64-msvcrt-ruby340.dll
+  tcl86.dll tk86.dll
 do
   # libexpat: IHP PyCells import xml → pyexpat (DLL load failed without it next to exe)
-  # x64-msvcrt-ruby340.dll: IHP DRC/LVS Ruby tech macros
+  # Ruby 3.1 DLL is copied from RUBY31_PREFIX below (not MSYS2 3.4).
   copy_runtime "/mingw64/bin/$dll" "$INSTALL_DIR/$dll"
 done
 
-# Portable Ruby stdlib + load paths (same idea as klayout-src/scripts/deploy-win-mingw.sh).
-ruby_meta="$(mktemp)"
-cat >"$ruby_meta" <<'RUBY_META'
-require "rbconfig"
-c = RbConfig::CONFIG
-puts c["ruby_version"]
-puts c["arch"]
-RUBY_META
-RUBY_VER="$(ruby "$ruby_meta" | sed -n '1p')"
-RUBY_ARCH="$(ruby "$ruby_meta" | sed -n '2p')"
-rm -f "$ruby_meta"
-if [[ -n "$RUBY_VER" && -d "/mingw64/lib/ruby/$RUBY_VER" ]]; then
-  mkdir -p "$INSTALL_DIR/lib/ruby/$RUBY_VER"
-  # Copy versioned stdlib + arch dir used by require "yaml" etc.
-  rsync -a --delete "/mingw64/lib/ruby/$RUBY_VER/" "$INSTALL_DIR/lib/ruby/$RUBY_VER/" 2>/dev/null \
-    || cp -a "/mingw64/lib/ruby/$RUBY_VER/." "$INSTALL_DIR/lib/ruby/$RUBY_VER/"
+# Official KLayout Windows ships Ruby 3.1 msvcrt — match that runtime.
+cp -f "$RUBY31_DLL" "$INSTALL_DIR/x64-msvcrt-ruby310.dll"
+rm -f "$INSTALL_DIR/x64-msvcrt-ruby340.dll"
+OFFICIAL_RUBY_LIB="${RUBY31_STDLIB:-/c/Users/anton/AppData/Local/Temp/kl_official_ruby/lib/ruby}"
+if [[ -d "$OFFICIAL_RUBY_LIB/3.1.0" ]]; then
+  mkdir -p "$INSTALL_DIR/lib/ruby"
+  rsync -a --delete "$OFFICIAL_RUBY_LIB/3.1.0/" "$INSTALL_DIR/lib/ruby/3.1.0/" 2>/dev/null \
+    || { rm -rf "$INSTALL_DIR/lib/ruby/3.1.0"; cp -a "$OFFICIAL_RUBY_LIB/3.1.0" "$INSTALL_DIR/lib/ruby/3.1.0"; }
+  # Match upstream deploy-win-mingw: empty path list; Ruby resolves relative to the DLL.
   {
     echo "# Builds the Ruby paths."
     echo "# KLayout will load the paths listed in this file into \$:"
     echo "# Use KLayout EXPRESSIONS syntax to specify a list of file paths."
     echo "["
-    echo "  combine(inst_path, 'lib/ruby/$RUBY_VER'),"
-    echo "  combine(inst_path, 'lib/ruby/$RUBY_VER/${RUBY_ARCH:-x64-mingw32}')"
     echo "]"
   } >"$INSTALL_DIR/.ruby-paths.txt"
-  echo "==> Packaged Ruby $RUBY_VER ($RUBY_ARCH) stdlib + .ruby-paths.txt"
+  echo "==> Packaged Ruby 3.1.0 msvcrt stdlib + empty .ruby-paths.txt"
 else
-  echo "*** WARNING: could not package Ruby stdlib (RUBY_VER='$RUBY_VER')" >&2
+  echo "*** WARNING: Ruby 3.1 stdlib missing at $OFFICIAL_RUBY_LIB/3.1.0" >&2
 fi
 
 if [[ -d /mingw64/share/qt5/plugins/platforms ]]; then

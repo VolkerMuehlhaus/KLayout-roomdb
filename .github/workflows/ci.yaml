@@ -225,13 +225,13 @@ jobs:
           msystem: ucrt64
           update: true
           install: >-
-            git zip make
+            git zip make p7zip
+          # No ruby:p — MSYS2 Ruby 3.4 SEGV's in RBA init; Ruby 3.1 via RubyInstaller.
           pacboy: >-
             cmake:p ninja:p gcc:p make:p
             qt5-base:p qt5-tools:p qt5-svg:p qt5-multimedia:p
             qt5-xmlpatterns:p qt5-script:p
             python:p python-pip:p
-            ruby:p
             zlib:p libgit2:p
 
       - name: Build Cap'n Proto (Windows)
@@ -260,6 +260,10 @@ jobs:
           ROOT="$WS/KLayout-roomdb"
           KLAYOUT="$ROOT/klayout-src"
           sed -i 's/\r$//' "$ROOT/scripts/"*.sh "$KLAYOUT/build.sh" "$KLAYOUT/scripts/deploy-win-mingw.sh" || true
+          # Ruby 3.1 UCRT (official KLayout Windows era) — must be on PATH before deploy.
+          eval "$(bash "$ROOT/scripts/ci_setup_windows_ruby31.sh")"
+          test -x "$RUBY31_ROOT/bin/ruby.exe"
+          echo "Using $($RUBY31_ROOT/bin/ruby.exe -v)"
           bash "$ROOT/scripts/regenerate_klayout_capnp.sh"
           bash "$ROOT/scripts/setup_klayout_mroom.sh" "$KLAYOUT"
           test -f "$KLAYOUT/src/plugins/streamers/mroom/db_plugin/local.pri"
@@ -267,12 +271,14 @@ jobs:
           (cd "$KLAYOUT" && bash scripts/deploy-win-mingw.sh -ucrt -qt5)
           TARGET="$(echo "$KLAYOUT"/bin-release-win64-ucrt*)"
           test -x "$TARGET/klayout.exe"
+          bash "$ROOT/scripts/ci_bundle_windows_ruby31.sh" "$TARGET"
           # Fail the job if Ruby interpreter is missing/stub or SEGV (IHP DRC/LVS).
           "$TARGET/klayout.exe" -b -r "$ROOT/scripts/test_ruby_macro.py"
           {
             echo "flavor=windows"
             echo "created_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo "source=klayout-windows"
+            echo "ruby=3.1-ucrt-rubyinstaller"
           } > "$TARGET/BUNDLE_SOURCE.txt"
           mkdir -p "$ROOT/portable"
           (cd "$TARGET" && zip -r -q ../../portable/klayout-windows.zip .)
