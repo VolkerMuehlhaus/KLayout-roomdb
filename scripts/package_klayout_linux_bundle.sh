@@ -81,7 +81,8 @@ bundle_ldd() {
                 case "$lib" in
                     /lib/*|/lib64/*|/usr/lib/*|/usr/lib64/*)
                         case "$(basename "$lib")" in
-                            libpython*|libcapnp*|libkj*|libcrypto.so*) ;;
+                            # Door#9 libpython; Door#20 libruby (ubuntu24 → 26.04 hosts).
+                            libpython*|libruby*|libcapnp*|libkj*|libcrypto.so*) ;;
                             *) continue ;;
                         esac
                         ;;
@@ -100,6 +101,23 @@ bundle_ldd() {
         cp -Ln "$py" "$STAGE/lib/" 2>/dev/null || cp -L "$py" "$STAGE/lib/" || true
         echo "Bundled Python: $(basename "$py")"
     done < <(ldd "$STAGE/klayout" 2>/dev/null | awk '/libpython/ {print $3}' || true)
+    # Explicitly ship libruby (rba / IHP DRC-LVS). Hosts like Ubuntu 26.04 only
+    # ship Ruby 3.3 while the ubuntu24 build links libruby-3.2 (Door#20).
+    local rb
+    while IFS= read -r rb; do
+        [[ -n "$rb" && -f "$rb" ]] || continue
+        cp -Ln "$rb" "$STAGE/lib/" 2>/dev/null || cp -L "$rb" "$STAGE/lib/" || true
+        # Also copy SONAME siblings next to the resolved file (libdir).
+        local rbdir rbbase
+        rbdir="$(dirname "$rb")"
+        rbbase="$(basename "$rb" | sed -E 's/\.so\..*$/.so/')"
+        local sib
+        for sib in "$rbdir"/"${rbbase}"*; do
+            [[ -e "$sib" ]] || continue
+            cp -Ln "$sib" "$STAGE/lib/" 2>/dev/null || cp -L "$sib" "$STAGE/lib/" || true
+        done
+        echo "Bundled Ruby: $(basename "$rb")"
+    done < <(ldd "$STAGE/klayout" 2>/dev/null | awk '/libruby/ {print $3}' || true)
     # Cap'n Proto: also chase unresolved sonames via ldconfig / CAPNP_ROOT.
     local miss
     while IFS= read -r miss; do
@@ -213,6 +231,102 @@ bundle_python_home() {
 }
 bundle_python_home
 
+# Ship Ruby stdlib matching linked libruby (Door#20). libruby alone starts
+# KLayout; DRC/LVS / Macro.run need rubylibdir + rubyarchdir on RUBYLIB.
+bundle_ruby_home() {
+    local librb ver major minor rubylib rubyarch dest_lib dest_arch
+    librb="$(ldd "$DIST/klayout" 2>/dev/null | awk '/libruby/ {print $3; exit}' || true)"
+    if [[ -z "$librb" || ! -f "$librb" ]]; then
+        # After copy into DIST/lib, ldd may resolve there.
+        librb="$(ls "$DIST/lib"/libruby*.so* 2>/dev/null | head -n1 || true)"
+    fi
+    [[ -n "$librb" && -f "$librb" ]] || {
+        echo "WARNING: no libruby linked — skipping Ruby stdlib bundle" >&2
+        return 0
+    }
+    # libruby-3.2.so.3.2.3 / libruby.so.3.2.0 → 3.2
+    ver="$(basename "$librb" | sed -nE 's/^libruby-?([0-9]+\.[0-9]+).*/\1/p')"
+    [[ -n "$ver" ]] || ver="$(basename "$librb" | sed -nE 's/^libruby\.so\.([0-9]+\.[0-9]+).*/\1/p')"
+    [[ -n "$ver" ]] || {
+        echo "WARNING: cannot parse Ruby version from $librb" >&2
+        return 0
+    }
+    major="${ver%%.*}"
+    minor="${ver#*.}"
+    minor="${minor%%.*}"
+    rubylib=""
+    rubyarch=""
+    if command -v "ruby${major}.${minor}" >/dev/null 2>&1; then
+        rubylib="$("ruby${major}.${minor}" -rrbconfig -e 'print RbConfig::CONFIG["rubylibdir"]' 2>/dev/null || true)"
+        rubyarch="$("ruby${major}.${minor}" -rrbconfig -e 'print RbConfig::CONFIG["rubyarchdir"]' 2>/dev/null || true)"
+    fi
+    if [[ -z "$rubylib" ]] && command -v ruby >/dev/null 2>&1; then
+        rubylib="$(ruby -rrbconfig -e 'print RbConfig::CONFIG["rubylibdir"]' 2>/dev/null || true)"
+        rubyarch="$(ruby -rrbconfig -e 'print RbConfig::CONFIG["rubyarchdir"]' 2>/dev/null || true)"
+    fi
+    [[ -n "$rubylib" && -d "$rubylib" ]] || {
+        for cand in \
+            "/usr/lib/ruby/${ver}.0" \
+            "/usr/lib/ruby/${ver}" \
+            "/usr/lib64/ruby/${ver}.0"; do
+            if [[ -d "$cand" ]]; then
+                rubylib="$cand"
+                break
+            fi
+        done
+    }
+    [[ -n "$rubyarch" && -d "$rubyarch" ]] || {
+        for cand in \
+            "/usr/lib/x86_64-linux-gnu/ruby/${ver}.0" \
+            "/usr/lib64/ruby/${ver}.0" \
+            "/usr/lib/ruby/${ver}.0/x86_64-linux"; do
+            if [[ -d "$cand" ]]; then
+                rubyarch="$cand"
+                break
+            fi
+        done
+    }
+    [[ -n "$rubylib" && -d "$rubylib" ]] || {
+        echo "WARNING: Ruby ${ver} stdlib not found — macros may need host Ruby" >&2
+        return 0
+    }
+    dest_lib="$DIST/ruby/lib/ruby/$(basename "$rubylib")"
+    mkdir -p "$(dirname "$dest_lib")"
+    rm -rf "$dest_lib"
+    if command -v rsync >/dev/null 2>&1; then
+        mkdir -p "$dest_lib"
+        rsync -a "$rubylib/" "$dest_lib/"
+    else
+        cp -a "$rubylib" "$dest_lib"
+    fi
+    if [[ -n "$rubyarch" && -d "$rubyarch" ]]; then
+        # Ubuntu: /usr/lib/x86_64-linux-gnu/ruby/3.2.0 → ruby/lib/x86_64-linux-gnu/ruby/3.2.0
+        local triplet
+        triplet="$(basename "$(dirname "$(dirname "$rubyarch")")")"
+        dest_arch="$DIST/ruby/lib/${triplet}/ruby/$(basename "$rubyarch")"
+        mkdir -p "$(dirname "$dest_arch")"
+        rm -rf "$dest_arch"
+        if command -v rsync >/dev/null 2>&1; then
+            mkdir -p "$dest_arch"
+            rsync -a "$rubyarch/" "$dest_arch/"
+        else
+            cp -a "$rubyarch" "$dest_arch"
+        fi
+        echo "Bundled Ruby archlib -> $dest_arch"
+    fi
+    # Ensure libruby is under DIST/lib even if linuxdeployqt skipped it.
+    cp -Ln "$librb" "$DIST/lib/" 2>/dev/null || cp -L "$librb" "$DIST/lib/" || true
+    local rbdir rbbase sib
+    rbdir="$(dirname "$librb")"
+    rbbase="$(basename "$librb" | sed -E 's/\.so\..*$/.so/')"
+    for sib in "$rbdir"/"${rbbase}"*; do
+        [[ -e "$sib" ]] || continue
+        cp -Ln "$sib" "$DIST/lib/" 2>/dev/null || cp -L "$sib" "$DIST/lib/" || true
+    done
+    echo "Bundled Ruby home -> $DIST/ruby (stdlib from $rubylib)"
+}
+bundle_ruby_home
+
 cat >"$DIST/klayout-run.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -235,6 +349,16 @@ fi
 if [[ -d "$DIR/pymod" ]]; then
   export PYTHONPATH="$DIR/pymod${PYTHONPATH:+:$PYTHONPATH}"
 fi
+# Bundled Ruby stdlib for rba / IHP DRC-LVS (Door#20). Prefer bundle over host.
+if [[ -z "${RUBYLIB:-}" && -d "$DIR/ruby/lib" ]]; then
+  _rl=""
+  for _d in "$DIR/ruby/lib/ruby"/[0-9]* "$DIR/ruby/lib"/*/ruby/[0-9]*; do
+    [[ -d "$_d" ]] || continue
+    _rl="${_rl:+$_rl:}$_d"
+  done
+  [[ -n "$_rl" ]] && export RUBYLIB="$_rl"
+  unset _rl _d
+fi
 cd "$DIR"
 exec "$DIR/klayout" "$@"
 EOF
@@ -242,6 +366,16 @@ chmod +x "$DIST/klayout-run.sh"
 
 # Door#9: require encodings/ + live `klayout -b -r` via KLAYOUT_PYTHONHOME.
 bash "$(dirname "$0")/verify_klayout_python_home.sh" "$DIST"
+
+# Door#20: libruby must be in the bundle (ubuntu24 artifact on Ubuntu 26.04).
+if ldd "$DIST/klayout" 2>/dev/null | grep -q libruby; then
+  if ! ls "$DIST/lib"/libruby*.so* >/dev/null 2>&1; then
+    echo "ERROR: klayout links libruby but bundle lib/ has no libruby*.so* (Door#20)" >&2
+    ldd "$DIST/klayout" 2>/dev/null | grep libruby >&2 || true
+    exit 1
+  fi
+  echo "OK: bundled libruby present under lib/"
+fi
 
 cat >"$DIST/BUNDLE.txt" <<EOF
 KLayout + ROOM (mroom) portable bundle ($BUNDLE_LABEL)
@@ -254,6 +388,8 @@ Includes mroom streamer for .room / *.layout.room files.
 Includes Python (pya) for Door macros (-rr); pymod/ is on PYTHONPATH.
 Includes a portable CPython stdlib under python/ (KLAYOUT_PYTHONHOME) so scripts
 work on hosts whose system Python version differs (e.g. Ubuntu 26.04).
+Includes libruby + Ruby stdlib under ruby/ (RUBYLIB) so DRC/LVS macros work on
+hosts whose system Ruby SONAME differs (e.g. Ubuntu 26.04 with Ruby 3.3).
 EOF
 
 rm -rf "$STAGE"

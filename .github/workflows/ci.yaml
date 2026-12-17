@@ -95,7 +95,7 @@ jobs:
             KLayout-roomdb/klayout-rocky8-bundle.tar.gz \
             "Rocky Linux 8"
 
-      - name: Verify bundled PYTHONHOME (Door#9)
+      - name: Verify bundled PYTHONHOME (Door#9) + libruby (Door#20)
         run: |
           sed -i 's/\r$//' KLayout-roomdb/scripts/verify_klayout_python_home.sh
           rm -rf /tmp/klayout-rocky8-check
@@ -104,6 +104,11 @@ jobs:
           BUNDLE="$(find /tmp/klayout-rocky8-check -type f -name klayout-run.sh | head -n1 | xargs dirname)"
           test -n "$BUNDLE"
           bash KLayout-roomdb/scripts/verify_klayout_python_home.sh "$BUNDLE"
+          if ldd "$BUNDLE/klayout" | grep -q libruby; then
+            ls "$BUNDLE/lib"/libruby*.so*
+            grep -q RUBYLIB "$BUNDLE/klayout-run.sh"
+            test -d "$BUNDLE/ruby/lib"
+          fi
 
       - name: Upload Rocky 8 artifact
         uses: actions/upload-artifact@v4
@@ -186,7 +191,7 @@ jobs:
             KLayout-roomdb/klayout-ubuntu24.tar.gz \
             "Ubuntu 24.04"
 
-      - name: Verify bundled PYTHONHOME (Door#9)
+      - name: Verify bundled PYTHONHOME (Door#9) + libruby (Door#20)
         run: |
           sed -i 's/\r$//' KLayout-roomdb/scripts/verify_klayout_python_home.sh
           rm -rf /tmp/klayout-ubuntu24-check
@@ -195,6 +200,12 @@ jobs:
           BUNDLE="$(find /tmp/klayout-ubuntu24-check -type f -name klayout-run.sh | head -n1 | xargs dirname)"
           test -n "$BUNDLE"
           bash KLayout-roomdb/scripts/verify_klayout_python_home.sh "$BUNDLE"
+          # Door#20: must ship libruby matching the link (Ubuntu 26.04 has only 3.3).
+          if ldd "$BUNDLE/klayout" | grep -q libruby; then
+            ls "$BUNDLE/lib"/libruby*.so*
+            grep -q RUBYLIB "$BUNDLE/klayout-run.sh"
+            test -d "$BUNDLE/ruby/lib"
+          fi
 
       - name: Upload Ubuntu 24 artifact
         uses: actions/upload-artifact@v4
