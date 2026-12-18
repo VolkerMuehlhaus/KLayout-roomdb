@@ -231,7 +231,10 @@ PythonInterpreter::PythonInterpreter (bool embedded)
   //  So we simply redirect PYTHONHOME
   std::string pythonhome_name ("PYTHONHOME");
   std::string klayout_pythonhome_name ("KLAYOUT_PYTHONHOME");
-  if (tl::has_env (pythonhome_name)) {
+  //  Remember the user's PYTHONHOME: it is restored after initialization (see below)
+  const bool had_pythonhome = tl::has_env (pythonhome_name);
+  const std::string user_pythonhome = had_pythonhome ? tl::get_env (pythonhome_name) : std::string ();
+  if (had_pythonhome) {
     tl::unset_env (pythonhome_name);
   }
   if (tl::has_env (klayout_pythonhome_name)) {
@@ -337,6 +340,27 @@ PythonInterpreter::PythonInterpreter (bool embedded)
   PySys_SetArgvEx (1, argv, 0);
 
 #endif
+
+  //  PYTHONHOME is only read while Python initializes. Restore the user's value now, so that
+  //  programs started from KLayout (e.g. a system "python3" run by a PDK callback) don't
+  //  inherit KLayout's Python home, which may belong to another Python version.
+  //  This goes through os.environ, which keeps it consistent with the process environment.
+  {
+    PyObject *os_module = PyImport_ImportModule ("os");
+    PyObject *py_environ = os_module ? PyObject_GetAttrString (os_module, "environ") : NULL;
+    PyObject *res = NULL;
+    if (py_environ && had_pythonhome) {
+      res = PyObject_CallMethod (py_environ, "__setitem__", "ss", pythonhome_name.c_str (), user_pythonhome.c_str ());
+    } else if (py_environ) {
+      res = PyObject_CallMethod (py_environ, "pop", "sO", pythonhome_name.c_str (), Py_None);
+    }
+    if (! res) {
+      PyErr_Clear ();
+    }
+    Py_XDECREF (res);
+    Py_XDECREF (py_environ);
+    Py_XDECREF (os_module);
+  }
 
   sp_interpreter = this;
 

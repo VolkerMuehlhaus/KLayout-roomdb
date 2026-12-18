@@ -257,7 +257,7 @@ bundle_python_home() {
         cp -Ln "$so" "$DIST/lib/" 2>/dev/null || cp -L "$so" "$DIST/lib/" || true
         echo "Bundled Tcl/Tk Python: $(basename "$so")"
       done < <("$pybin" - <<'PY' 2>/dev/null || true
-import _tkinter, pathlib, sysconfig, glob, os
+import _tkinter, pathlib, sysconfig, glob, os, re, subprocess
 lib = pathlib.Path(sysconfig.get_config_var("LIBDIR") or "")
 cands = []
 try:
@@ -268,6 +268,14 @@ for pat in ("_tkinter*.so*", "libtcl*.so*", "libtk*.so*", "libTix*.so*"):
     cands.extend(glob.glob(str(lib / pat)))
     cands.extend(glob.glob(f"/usr/lib/x86_64-linux-gnu/{pat}"))
     cands.extend(glob.glob(f"/usr/lib64/{pat}"))
+# Door #43: also the Tcl/Tk libraries _tkinter really links. Ubuntu's _tkinter needs
+# libBLT.2.5.so.8.6 (package tk8.6-blt2.5, installed in /usr/lib), which the patterns miss.
+try:
+    out = subprocess.run(["ldd", _tkinter.__file__], capture_output=True, text=True).stdout
+    for m in re.finditer(r"^\s*(lib(?:BLT|tcl|tk|Tix)\S*)\s+=>\s+(/\S+)", out, re.M):
+        cands.append(m.group(2))
+except Exception:
+    pass
 for c in cands:
     if c and os.path.isfile(c):
         print(c)
@@ -500,6 +508,17 @@ PY
     echo "WARNING: tkinter not available in bundle smoke (install python3-tk on build host — Door #33)" >&2
   fi
   rm -f "$_tk_smoke"
+  # Door #43: the smoke above also passes when a library comes from the build host
+  # (e.g. libBLT from tk8.6-blt2.5). Check that _tkinter's Tcl/Tk libraries are in the bundle.
+  for _tk_so in "$DIST"/lib/_tkinter*.so*; do
+    [[ -f "$_tk_so" ]] || continue
+    _tk_missing="$(LD_LIBRARY_PATH="$DIST/lib" ldd "$_tk_so" 2>/dev/null \
+      | awk '$1 ~ /^lib(BLT|tcl|tk|Tix)/ && $3 !~ "^'"$DIST"'/" {print $1}')"
+    if [[ -n "$_tk_missing" ]]; then
+      echo "WARNING: bundled _tkinter needs libraries that are not in the bundle: $_tk_missing (Door #43)" >&2
+    fi
+  done
+  unset _tk_so _tk_missing
 fi
 
 # Door#20: libruby must be in the bundle (ubuntu24 artifact on Ubuntu 26.04).
