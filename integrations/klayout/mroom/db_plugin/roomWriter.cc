@@ -281,11 +281,56 @@ CellOut compress_cell_job (const db::Layout &layout, const CellJob &job,
 void emit_compressed_shapes (room::Block &block, std::uint32_t layer_id, lstr::Compressed &compressed);
 void emit_compressed_instances (room::Block &block, const db::Layout &layout, lstr::Compressed &compressed);
 
+// Door #41: persist KLayout library/PCell context (same strings GDS/OASIS store).
+constexpr const char *k_klayout_context_prop = "KLAYOUT_CONTEXT";
+
+void attach_cell_context (room::Cell &core_cell, const db::Layout &layout, db::cell_index_type cell_index)
+{
+  if (! layout.has_context_info (cell_index)) {
+    return;
+  }
+
+  db::LayoutOrCellContextInfo info;
+  if (! layout.get_context_info (cell_index, info)) {
+    return;
+  }
+
+  if (! info.pcell_name.empty ()) {
+    core_cell.pCell ().setMasterName (info.pcell_name);
+    for (const auto &param : info.pcell_parameters) {
+      core_cell.pCell ().parameters ().emplace_back (param.first, param.second.to_string ());
+    }
+  } else if (! info.cell_name.empty ()) {
+    core_cell.pCell ().setMasterName (info.cell_name);
+  }
+
+  std::vector<std::string> strings;
+  info.serialize (strings);
+  for (const std::string &s : strings) {
+    core_cell.properties ().emplace_back (k_klayout_context_prop, s);
+  }
+}
+
+void attach_layout_context (room::Lib &lib, const db::Layout &layout)
+{
+  if (! layout.has_context_info ()) {
+    return;
+  }
+  std::vector<std::string> strings;
+  if (! layout.get_context_info (strings) || strings.empty ()) {
+    return;
+  }
+  for (const std::string &s : strings) {
+    lib.properties ().emplace_back (k_klayout_context_prop, s);
+  }
+}
+
 void emit_compressed_cell (room::Database &database, const db::Layout &layout, double dbu_per_micron,
                            const CellJob &job, CellOut &cell_out, double &block_s)
 {
   room::Cell &core_cell = database.lib ().getOrCreateCell (job.cell_name);
   core_cell.properties () = properties_from_klayout (job.prop_id);
+  attach_cell_context (core_cell, layout, job.cell_index);
   room::CellContent &content = core_cell.getOrCreateContent (room::ViewType::Layout, dbu_per_micron);
   content.setDbuPerMicron (dbu_per_micron);
   content.layers ().clear ();
@@ -871,6 +916,7 @@ void Writer::write (db::Layout &layout, tl::OutputStream &stream, const db::Save
   database.setGenerator ("KLayout ROOM writer");
   database.lib () = room::Lib (lib_name);
   database.lib ().properties () = properties_from_klayout (layout.prop_id ());
+  attach_layout_context (database.lib (), layout);
 
   const double layout_dbu = layout.dbu ();
   const double dbu_per_micron = (layout_dbu > 0.0) ? (1.0 / layout_dbu) : 1000.0;
@@ -919,6 +965,7 @@ void Writer::write (db::Layout &layout, tl::OutputStream &stream, const db::Save
 
       room::Cell &core_cell = database.lib ().getOrCreateCell (cell_name);
       core_cell.properties () = properties_from_klayout (cell.prop_id ());
+      attach_cell_context (core_cell, layout, cell_index);
       room::CellContent &content = core_cell.getOrCreateContent (room::ViewType::Layout, dbu_per_micron);
       content.setDbuPerMicron (dbu_per_micron);
       content.layers ().clear ();

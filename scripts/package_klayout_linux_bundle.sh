@@ -228,6 +228,104 @@ bundle_python_home() {
         fi
     fi
     echo "Bundled PYTHONHOME -> $DIST/python (${platlibdir}/python${ver} from $stdlib)"
+
+    # Door #33: SG13G2 PCell Tcl callbacks need tkinter (_tkinter + Tcl/Tk).
+    # Ubuntu packages tkinter separately (python3-tk); Rocky often has it with python3.
+    local tk_ok=0
+    if "$pybin" -c 'import tkinter, _tkinter; tkinter.Tcl()' >/dev/null 2>&1; then
+      tk_ok=1
+    fi
+    if [[ "$tk_ok" -eq 1 ]]; then
+      # Ensure tkinter package tree is present under the bundled stdlib (rsync may
+      # already have copied it when present on the build host).
+      if [[ ! -d "$dest/tkinter" ]]; then
+        local tk_src
+        tk_src="$("$pybin" -c 'import tkinter, pathlib; print(pathlib.Path(tkinter.__file__).parent)' 2>/dev/null || true)"
+        if [[ -n "$tk_src" && -d "$tk_src" ]]; then
+          mkdir -p "$dest/tkinter"
+          if command -v rsync >/dev/null 2>&1; then
+            rsync -a --exclude='__pycache__' "$tk_src/" "$dest/tkinter/"
+          else
+            cp -a "$tk_src"/. "$dest/tkinter/"
+          fi
+        fi
+      fi
+      # Shared libs: _tkinter*.so + libtcl/libtk (and versioned SONAMEs).
+      local so
+      while IFS= read -r so; do
+        [[ -n "$so" && -f "$so" ]] || continue
+        cp -Ln "$so" "$DIST/lib/" 2>/dev/null || cp -L "$so" "$DIST/lib/" || true
+        echo "Bundled Tcl/Tk Python: $(basename "$so")"
+      done < <("$pybin" - <<'PY' 2>/dev/null || true
+import _tkinter, pathlib, sysconfig, glob, os
+lib = pathlib.Path(sysconfig.get_config_var("LIBDIR") or "")
+cands = []
+try:
+    cands.append(_tkinter.__file__)
+except Exception:
+    pass
+for pat in ("_tkinter*.so*", "libtcl*.so*", "libtk*.so*", "libTix*.so*"):
+    cands.extend(glob.glob(str(lib / pat)))
+    cands.extend(glob.glob(f"/usr/lib/x86_64-linux-gnu/{pat}"))
+    cands.extend(glob.glob(f"/usr/lib64/{pat}"))
+for c in cands:
+    if c and os.path.isfile(c):
+        print(c)
+PY
+)
+      # Tcl/Tk script libraries (init.tcl etc.) — required like Door#16.
+      local tcl_root tk_root
+      tcl_root="$("$pybin" -c 'import tkinter; print(tkinter.Tcl().eval("info library"))' 2>/dev/null || true)"
+      tk_root="$("$pybin" -c 'import tkinter; t=tkinter.Tk(useTk=False); print(t.eval("set tk_library"))' 2>/dev/null || true)"
+      if [[ -z "$tk_root" || ! -d "$tk_root" ]]; then
+        tk_root="$("$pybin" -c 'import tkinter; print(getattr(tkinter,"TK_LIBRARY",""))' 2>/dev/null || true)"
+      fi
+      if [[ -n "$tcl_root" && -d "$tcl_root" ]]; then
+        mkdir -p "$DIST/tcl/lib"
+        local tcl_dest="$DIST/tcl/lib/$(basename "$tcl_root")"
+        rm -rf "$tcl_dest"
+        if command -v rsync >/dev/null 2>&1; then
+          mkdir -p "$tcl_dest"
+          rsync -a "$tcl_root/" "$tcl_dest/"
+        else
+          cp -a "$tcl_root" "$tcl_dest"
+        fi
+        echo "Bundled Tcl library -> $tcl_dest"
+      fi
+      if [[ -n "$tk_root" && -d "$tk_root" ]]; then
+        mkdir -p "$DIST/tcl/lib"
+        local tk_dest="$DIST/tcl/lib/$(basename "$tk_root")"
+        rm -rf "$tk_dest"
+        if command -v rsync >/dev/null 2>&1; then
+          mkdir -p "$tk_dest"
+          rsync -a "$tk_root/" "$tk_dest/"
+        else
+          cp -a "$tk_root" "$tk_dest"
+        fi
+        echo "Bundled Tk library -> $tk_dest"
+      fi
+    else
+      echo "WARNING: build host cannot 'import tkinter' — install python3-tk (Door #33)." >&2
+      echo "WARNING: SG13G2 dependent PCell parameters (cmim C→w/l) will not update in the bundle." >&2
+    fi
+
+    # Optional: psutil for PDK process detection (Door #33). Prefer env KLAYOUT=1 instead.
+    if "$pybin" -c 'import psutil' >/dev/null 2>&1; then
+      local psutil_src site_dest
+      psutil_src="$("$pybin" -c 'import psutil, pathlib; print(pathlib.Path(psutil.__file__).parent)' 2>/dev/null || true)"
+      if [[ -n "$psutil_src" && -d "$psutil_src" ]]; then
+        site_dest="$dest/site-packages"
+        mkdir -p "$site_dest"
+        if command -v rsync >/dev/null 2>&1; then
+          rsync -a --exclude='__pycache__' "$psutil_src" "$site_dest/"
+        else
+          cp -a "$psutil_src" "$site_dest/"
+        fi
+        echo "Bundled psutil -> $site_dest/psutil"
+      fi
+    else
+      echo "NOTE: psutil not on build host — klayout-run.sh sets KLAYOUT=1 for PDK PCells (Door #33)."
+    fi
 }
 bundle_python_home
 
@@ -359,6 +457,22 @@ if [[ -z "${RUBYLIB:-}" && -d "$DIR/ruby/lib" ]]; then
   [[ -n "$_rl" ]] && export RUBYLIB="$_rl"
   unset _rl _d
 fi
+# Door #33: PDK PCells treat KLAYOUT=1 as "running under KLayout" (avoids needing psutil).
+export KLAYOUT="${KLAYOUT:-1}"
+# Tcl/Tk script dirs for bundled tkinter (Door #33).
+if [[ -d "$DIR/tcl/lib" ]]; then
+  for _tcl in "$DIR/tcl/lib"/tcl[0-9]*; do
+    [[ -d "$_tcl" ]] || continue
+    export TCL_LIBRARY="$_tcl"
+    break
+  done
+  for _tk in "$DIR/tcl/lib"/tk[0-9]*; do
+    [[ -d "$_tk" ]] || continue
+    export TK_LIBRARY="$_tk"
+    break
+  done
+  unset _tcl _tk
+fi
 cd "$DIR"
 exec "$DIR/klayout" "$@"
 EOF
@@ -366,6 +480,27 @@ chmod +x "$DIST/klayout-run.sh"
 
 # Door#9: require encodings/ + live `klayout -b -r` via KLAYOUT_PYTHONHOME.
 bash "$(dirname "$0")/verify_klayout_python_home.sh" "$DIST"
+
+# Door #33: soft-check tkinter (warn only — CI hosts without python3-tk still package).
+if [[ -x "$DIST/klayout-run.sh" ]]; then
+  _tk_smoke="$(mktemp --suffix=.py)"
+  cat >"$_tk_smoke" <<'PY'
+import sys
+try:
+    import tkinter
+    tkinter.Tcl()
+    print("tkinter-ok")
+except Exception as e:
+    print("tkinter-missing:", e)
+    sys.exit(0)  # soft: packaging may warn above
+PY
+  if env -u PYTHONHOME KLAYOUT=1 "$DIST/klayout-run.sh" -b -r "$_tk_smoke" 2>/dev/null | grep -q 'tkinter-ok'; then
+    echo "OK: bundled tkinter imports in klayout-run.sh (Door #33)"
+  else
+    echo "WARNING: tkinter not available in bundle smoke (install python3-tk on build host — Door #33)" >&2
+  fi
+  rm -f "$_tk_smoke"
+fi
 
 # Door#20: libruby must be in the bundle (ubuntu24 artifact on Ubuntu 26.04).
 if ldd "$DIST/klayout" 2>/dev/null | grep -q libruby; then
@@ -390,6 +525,8 @@ Includes a portable CPython stdlib under python/ (KLAYOUT_PYTHONHOME) so scripts
 work on hosts whose system Python version differs (e.g. Ubuntu 26.04).
 Includes libruby + Ruby stdlib under ruby/ (RUBYLIB) so DRC/LVS macros work on
 hosts whose system Ruby SONAME differs (e.g. Ubuntu 26.04 with Ruby 3.3).
+Sets KLAYOUT=1 for SG13G2 PCells; bundles tkinter/Tcl/Tk when the build host
+has python3-tk (Door #33 — dependent PCell parameters such as cmim C→w/l).
 EOF
 
 rm -rf "$STAGE"

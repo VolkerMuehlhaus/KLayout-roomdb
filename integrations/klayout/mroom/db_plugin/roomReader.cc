@@ -473,6 +473,24 @@ void insert_path_grid (db::Shapes &shapes, db::Layout &layout, const room::Compa
     columns, rows));
 }
 
+constexpr const char *k_klayout_context_prop = "KLAYOUT_CONTEXT";
+
+void split_klayout_context (const std::vector<room::Property> &props,
+                            std::vector<room::Property> &plain_out,
+                            std::vector<std::string> &context_out)
+{
+  plain_out.clear ();
+  context_out.clear ();
+  plain_out.reserve (props.size ());
+  for (const room::Property &prop : props) {
+    if (prop.name == k_klayout_context_prop) {
+      context_out.push_back (prop.value);
+    } else {
+      plain_out.push_back (prop);
+    }
+  }
+}
+
 void apply_core_properties (db::Cell &cell, const std::vector<room::Property> &cell_props,
                             const std::vector<room::Property> &content_props)
 {
@@ -524,6 +542,7 @@ void Reader::do_read (db::Layout &layout)
 
   std::unordered_map<std::string, db::cell_index_type> cell_index_by_name;
   std::unordered_map<std::string, std::vector<room::LayerSpec>> layers_by_cell;
+  std::unordered_map<db::cell_index_type, std::vector<std::string>> cell_context_by_index;
   LayerMapper layer_mapper (layout);
   bool dbu_set = false;
 
@@ -544,9 +563,15 @@ void Reader::do_read (db::Layout &layout)
     if (! lib_name.empty ()) {
       layout.add_meta_info ("libname", db::MetaInfo (tl::to_string (tr ("Library name")), lib_name));
     }
-    const db::properties_id_type lib_prop_id = properties_id_from_core (lib_props);
+    std::vector<room::Property> plain_lib_props;
+    std::vector<std::string> layout_context;
+    split_klayout_context (lib_props, plain_lib_props, layout_context);
+    const db::properties_id_type lib_prop_id = properties_id_from_core (plain_lib_props);
     if (lib_prop_id != 0) {
       layout.prop_id (lib_prop_id);
+    }
+    if (! layout_context.empty ()) {
+      layout.fill_meta_info_from_context (layout_context.begin (), layout_context.end ());
     }
   };
   handlers.onCell = [&](const room::VisitedCell &cell) {
@@ -557,7 +582,15 @@ void Reader::do_read (db::Layout &layout)
     const db::cell_index_type index = layout.add_cell (cell.name.c_str ());
     cell_index_by_name[cell.name] = index;
     layers_by_cell[cell.name] = cell.layers;
-    apply_core_properties (layout.cell (index), cell.cellProperties, cell.contentProperties);
+
+    std::vector<room::Property> plain_cell_props;
+    std::vector<std::string> cell_context;
+    split_klayout_context (cell.cellProperties, plain_cell_props, cell_context);
+    apply_core_properties (layout.cell (index), plain_cell_props, cell.contentProperties);
+    // Defer recover_proxy_as until after shapes/instances are loaded (Door #41).
+    if (! cell_context.empty ()) {
+      cell_context_by_index[index] = std::move (cell_context);
+    }
   };
   handlers.onShape = [&](const std::string &cell_name, room::Shape shape) {
     const auto cell_it = cell_index_by_name.find (cell_name);
@@ -819,6 +852,22 @@ void Reader::do_read (db::Layout &layout)
     room::visitLayoutFile (path, handlers);
   } catch (const std::exception &ex) {
     throw tl::Exception (tl::to_string (tr ("Failed to load ROOM file: ")) + ex.what ());
+  }
+
+  // Door #41: restore library/PCell proxies after geometry is in place (needs PDK libs).
+  // Match OASIS: recover_proxy_as creates a cold proxy on failure; always restore meta info.
+  for (const auto &entry : cell_context_by_index) {
+    const db::cell_index_type index = entry.first;
+    const std::vector<std::string> &ctx = entry.second;
+    if (ctx.empty () || ! layout.is_valid_cell_index (index)) {
+      continue;
+    }
+    const db::LayoutOrCellContextInfo info =
+        db::LayoutOrCellContextInfo::deserialize (ctx.begin (), ctx.end ());
+    if (info.has_proxy_info ()) {
+      layout.recover_proxy_as (index, info);
+    }
+    layout.fill_meta_info_from_context (index, info);
   }
 
   if (! dbu_set) {

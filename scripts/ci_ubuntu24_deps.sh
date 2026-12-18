@@ -15,6 +15,7 @@ apt-get install -y \
   pkg-config \
   python3 \
   python3-dev \
+  python3-tk \
   ruby \
   ruby-dev \
   qtbase5-dev \

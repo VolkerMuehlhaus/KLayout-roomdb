@@ -14,7 +14,7 @@ dnf -y update libgcc libstdc++ libgomp || true
 if ! dnf install -y \
   gcc gcc-c++ make git which curl patchelf \
   autoconf automake libtool \
-  python3 python3-devel \
+  python3 python3-devel python3-tkinter \
   ruby ruby-devel \
   qt5-qtbase-devel qt5-qtsvg-devel qt5-qttools-devel \
   qt5-qtmultimedia-devel qt5-qtxmlpatterns-devel \
@@ -24,7 +24,7 @@ if ! dnf install -y \
   dnf install -y --nobest \
     gcc gcc-c++ make git which curl patchelf \
     autoconf automake libtool \
-    python3 python3-devel \
+    python3 python3-devel python3-tkinter \
     ruby ruby-devel \
     qt5-qtbase-devel qt5-qtsvg-devel qt5-qttools-devel \
     qt5-qtmultimedia-devel qt5-qtxmlpatterns-devel \

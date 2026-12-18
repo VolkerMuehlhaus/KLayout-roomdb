@@ -38,7 +38,8 @@ class CoreFormatDeclaration
 
   bool can_read () const override { return true; }
   bool can_write () const override { return true; }
-  bool supports_context () const override { return false; }
+  // Door #41: keep library/PCell proxies so .layout.room round-trips like GDS/OASIS.
+  bool supports_context () const override { return true; }
 };
 
 static tl::RegisteredClass<db::StreamFormatDeclaration>
